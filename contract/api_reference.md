@@ -62,9 +62,10 @@ Serial ports as host pseudo-terminals, e.g. for a UART's TX and RX lines.
 int api_pty_fd_gen(const char *dev_name);
 ```
 
-Open the host pseudo-terminal for the device `dev_name`, at
-`/tmp/<dev_name>_pty` (the endpoint the host side creates), in
-non-blocking mode. Called with no argument it opens `/tmp/usart1_pty`.
+Open <dev_name>_pty in non-blocking mode. LIBVIO_PTY_DIR selects the
+absolute directory used by the host endpoint (default /tmp). With no
+argument LIBVIO_PTY_DEFAULT selects the device (default usart1).
+Device names must not contain a slash.
 Returns the file descriptor, or -1 if the endpoint does not exist yet, so
 models can call it again later. Example: `int fd = api_pty_fd_gen("usart2");`
 
@@ -80,6 +81,24 @@ int api_pty_read_nonblock(int fd, uint8_t *buff);
 
 Read one byte into `*buff` without blocking. Returns 1 if a byte was read,
 0 if none is available, -1 on error.
+
+## UART baud rate: `<vio/uart.h>`
+<!-- for: model -->
+
+UART line rate. The controller model computes baud from its input clock
+and programmed divisors. The PTY and byte transport are independent.
+
+```c
+int api_uart_set_baudrate(const char *device, uint32_t baud);
+```
+
+Record the rate for this device name. Zero means stopped. Returns 0 or -1 on error.
+
+```c
+uint32_t api_uart_get_baudrate(const char *device);
+```
+
+Return this device's last rate in baud, or zero if unknown or stopped.
 
 ## Named pipes: `<vio/fifo.h>`
 <!-- for: model -->
@@ -286,39 +305,74 @@ arguments are out of range.
 
 ADC inputs.
 
-An ADC model asks LibVIO for the value at the analog front-end of a given
-ADC unit and channel instead of inventing samples. Samples are 12-bit
-values, right-aligned in a uint16_t, so they can go straight to
-`api_dma_request_data()` with len = 2. Units 0-3 and channels 0-19 are
-supported; other values always give the default sample.
+For adc.inputs in a device configuration, use api_adc_sample with
+dev->name once per conversion. Reuse that value for the data register
+and any DMA request. Unit and channel IDs are local to the device.
+The numeric APIs below use a separate legacy registry.
+
+```c
+uint16_t api_adc_sample(const char *device, uint32_t unit, uint32_t channel, unsigned bits);
+```
+
+Read the next configured sample in right-aligned counts, saturated to
+1..16 bits. Missing inputs and invalid resolutions return zero without
+advancing any source. Configure internal analog sources explicitly.
 
 ```c
 typedef uint16_t (*adc_sample_fn)(void *opaque);
 ```
 
-Called to get the next sample of one channel; returns a 12-bit sample.
+Called for the next sample of one channel, in right-aligned counts.
 
 ```c
 void api_adc_bind_input(int adc_id, int channel, adc_sample_fn cb, void *opaque);
 ```
 
 Bind a host-side sample source to (adc_id, channel). `cb` is called with
-`opaque` for every sample. Passing cb = NULL removes the binding.
+`opaque` for every sample. Replaces any generator. NULL unbinds the input.
 
 ```c
 uint16_t api_adc_get_sample(int adc_id, int channel);
 ```
 
-Return the current sample for (adc_id, channel): from the bound source if
-there is one, otherwise the default sample. Never blocks.
+Return the next sample for (adc_id, channel) or zero if unbound.
+Internal reference and temperature channels require an explicit source.
 
 ```c
 uint16_t api_adc_default_sample(int adc_id, int channel);
 ```
 
-Return the default sample for (adc_id, channel), ignoring any bound
-source: about 1489 counts for channel 17 (VREFINT, 1.21 V on a 3.3 V
-reference), about 1000 for channel 18 (temperature sensor), 0 otherwise.
+Compatibility entry point. Return zero for any unit and channel,
+ignoring any bound source.
+
+```c
+typedef enum { VIO_ADC_FIXED, VIO_ADC_RAMP, VIO_ADC_SINE, VIO_ADC_RANDOM, VIO_ADC_SEQUENCE } VioAdcKind;
+```
+
+Available generator kinds. Each advances once per conversion.
+
+```c
+typedef struct { VioAdcKind kind; uint16_t value, minimum, maximum, step; uint32_t period, seed; const uint16_t *samples; size_t count; } VioAdcGenerator;
+```
+
+Fixed uses value. Ramp uses inclusive minimum and maximum and a positive
+step, wrapping to minimum. Sine uses the bounds and period in samples.
+Random uses the bounds and a seed. Sequence repeats count values.
+
+```c
+int api_adc_set_generator(int adc_id, int channel, const VioAdcGenerator *generator);
+```
+
+Install a copy in the numeric registry, replacing any previous source.
+NULL removes the binding.
+Returns 0 or -1 on invalid arguments or allocation failure.
+
+```c
+uint16_t api_adc_get_sample_bits(int adc_id, int channel, unsigned bits);
+```
+
+Sample the numeric registry at 1..16 bits with saturation.
+An unbound source or invalid resolution returns zero.
 
 ## SPI buses: `<vio/spi.h>`
 <!-- for: model -->

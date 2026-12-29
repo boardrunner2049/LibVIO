@@ -6,6 +6,7 @@
 
 #include <vio/log.h>
 #include <vio/pty.h>
+#include <vio/uart.h>
 #include <vio/spi.h>
 #include <vio/dma.h>
 #include <vio/adc.h>

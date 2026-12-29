@@ -36,6 +36,7 @@ HEADERS = {
     "vio.h": (None, None),
     "log.h": ("Logging", "host"),
     "pty.h": ("Serial ports (pseudo-terminals)", "model"),
+    "uart.h": ("UART baud rate", "model"),
     "fifo.h": ("Named pipes", "model"),
     "fileio.h": ("Host files", "model"),
     "net.h": ("Network (TAP)", "model"),

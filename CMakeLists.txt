@@ -32,6 +32,7 @@ add_library(vio SHARED
   src/i2c/i2c_helper.c
   src/net/net.c
   src/pty/pty.c
+  src/uart/uart.c
   src/spi/spi.c
   src/spi/spi_helper.c
 )

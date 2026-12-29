@@ -2,30 +2,29 @@
 #include "../internal.h"
 
 #include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include <fcntl.h>
-#include <stdio.h>
-#include <errno.h>
 
-
-//TODO: Currently, the path is hardcoded- update the apis
-
-//Returns the pseudo terminal handler
-#undef api_pty_fd_gen
-int api_pty_fd_gen_impl(const char* dev_name) {
-    char pty_path[256];
-    if (dev_name && dev_name[0] != '\0') {
-        snprintf(pty_path, sizeof(pty_path), "/tmp/%s_pty", dev_name);
-    } else {
-        snprintf(pty_path, sizeof(pty_path), "/tmp/usart1_pty");
+int api_pty_fd_gen_impl(const char *dev_name) {
+    const char *dir = getenv("LIBVIO_PTY_DIR");
+    if (!dir || !*dir) dir = "/tmp";
+    if (!dev_name || !*dev_name) dev_name = getenv("LIBVIO_PTY_DEFAULT");
+    if (!dev_name || !*dev_name) dev_name = "usart1";  /* legacy no-argument calls */
+    if (dir[0] != '/' || strchr(dev_name, '/')) {
+        errno = EINVAL;
+        return -1;
     }
-
-    int fd = open(pty_path, O_RDWR | O_NOCTTY | O_NONBLOCK);
-    if (fd < 0) {
-        // Suppress noise when polling for an endpoint that is not ready yet.
+    char path[PATH_MAX];
+    int len = snprintf(path, sizeof(path), "%s/%s_pty", dir, dev_name);
+    if (len < 0 || (size_t)len >= sizeof(path)) {
+        errno = ENAMETOOLONG;
+        return -1;
     }
-    return fd;
+    return open(path, O_RDWR | O_NOCTTY | O_NONBLOCK);
 }
 
 // Sends a single byte to the pseudo-terminal fd (blocking write)

@@ -8,9 +8,10 @@
 int api_pty_fd_gen_impl(const char* dev_name);
 
 /**
- * Open the host pseudo-terminal for the device `dev_name`, at
- * `/tmp/<dev_name>_pty` (the endpoint the host side creates), in
- * non-blocking mode. Called with no argument it opens `/tmp/usart1_pty`.
+ * Open <dev_name>_pty in non-blocking mode. LIBVIO_PTY_DIR selects the
+ * absolute directory used by the host endpoint (default /tmp). With no
+ * argument LIBVIO_PTY_DEFAULT selects the device (default usart1).
+ * Device names must not contain a slash.
  * Returns the file descriptor, or -1 if the endpoint does not exist yet, so
  * models can call it again later. Example: `int fd = api_pty_fd_gen("usart2");`
  * @signature int api_pty_fd_gen(const char *dev_name);

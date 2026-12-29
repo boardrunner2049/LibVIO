@@ -1,34 +1,66 @@
 #pragma once
 #include <stdint.h>
+#include <stddef.h>
 
 /**
  * ADC inputs.
  *
- * An ADC model asks LibVIO for the value at the analog front-end of a given
- * ADC unit and channel instead of inventing samples. Samples are 12-bit
- * values, right-aligned in a uint16_t, so they can go straight to
- * `api_dma_request_data()` with len = 2. Units 0-3 and channels 0-19 are
- * supported; other values always give the default sample.
+ * For adc.inputs in a device configuration, use api_adc_sample with
+ * dev->name once per conversion. Reuse that value for the data register
+ * and any DMA request. Unit and channel IDs are local to the device.
+ * The numeric APIs below use a separate legacy registry.
  */
 
-/** Called to get the next sample of one channel; returns a 12-bit sample. */
+/** Read the next configured sample in right-aligned counts, saturated to
+ * 1..16 bits. Missing inputs and invalid resolutions return zero without
+ * advancing any source. Configure internal analog sources explicitly. */
+uint16_t api_adc_sample(const char *device, uint32_t unit, uint32_t channel, unsigned bits);
+
+/** Called for the next sample of one channel, in right-aligned counts. */
 typedef uint16_t (*adc_sample_fn)(void *opaque);
 
 /**
  * Bind a host-side sample source to (adc_id, channel). `cb` is called with
- * `opaque` for every sample. Passing cb = NULL removes the binding.
+ * `opaque` for every sample. Replaces any generator. NULL unbinds the input.
  */
 void api_adc_bind_input(int adc_id, int channel, adc_sample_fn cb, void *opaque);
 
 /**
- * Return the current sample for (adc_id, channel): from the bound source if
- * there is one, otherwise the default sample. Never blocks.
+ * Return the next sample for (adc_id, channel) or zero if unbound.
+ * Internal reference and temperature channels require an explicit source.
  */
 uint16_t api_adc_get_sample(int adc_id, int channel);
 
 /**
- * Return the default sample for (adc_id, channel), ignoring any bound
- * source: about 1489 counts for channel 17 (VREFINT, 1.21 V on a 3.3 V
- * reference), about 1000 for channel 18 (temperature sensor), 0 otherwise.
+ * Compatibility entry point. Return zero for any unit and channel,
+ * ignoring any bound source.
  */
 uint16_t api_adc_default_sample(int adc_id, int channel);
+
+/** Available generator kinds. Each advances once per conversion. */
+typedef enum {
+    VIO_ADC_FIXED, VIO_ADC_RAMP, VIO_ADC_SINE, VIO_ADC_RANDOM, VIO_ADC_SEQUENCE
+} VioAdcKind;
+
+/**
+ * Fixed uses value. Ramp uses inclusive minimum and maximum and a positive
+ * step, wrapping to minimum. Sine uses the bounds and period in samples.
+ * Random uses the bounds and a seed. Sequence repeats count values.
+ * @signature typedef struct { VioAdcKind kind; uint16_t value, minimum, maximum, step; uint32_t period, seed; const uint16_t *samples; size_t count; } VioAdcGenerator;
+ */
+typedef struct {
+    VioAdcKind kind;
+    uint16_t value, minimum, maximum, step;
+    uint32_t period, seed;
+    const uint16_t *samples;
+    size_t count;
+} VioAdcGenerator;
+
+/** Install a copy in the numeric registry, replacing any previous source.
+ * NULL removes the binding.
+ * Returns 0 or -1 on invalid arguments or allocation failure. */
+int api_adc_set_generator(int adc_id, int channel, const VioAdcGenerator *generator);
+
+/** Sample the numeric registry at 1..16 bits with saturation.
+ * An unbound source or invalid resolution returns zero. */
+uint16_t api_adc_get_sample_bits(int adc_id, int channel, unsigned bits);
