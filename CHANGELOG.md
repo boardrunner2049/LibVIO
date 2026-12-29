@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0 (unreleased)
+## 1.1.0
 
 * Added named clock, power, reset, level, event and DMA request APIs. A
   connected loader sets up the graph before initial state delivery. Numeric
