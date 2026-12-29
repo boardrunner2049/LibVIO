@@ -4,10 +4,9 @@
 #include <stdbool.h>
 
 /**
- * Logical signal lines between peripheral models, e.g. a GPIO pin driving
- * an EXTI line. For STM32 GPIO/EXTI, use the EXTI line number as the signal
- * ID. Signals are level-based: the source publishes the line level, and the
- * sink (e.g. EXTI) owns edge detection and trigger policy.
+ * Logical signal lines between peripheral models. Use the named level
+ * functions for declared connections. The source publishes the physical
+ * level and the receiver owns edge detection and trigger policy.
  */
 
 /** Number of signal lines; valid IDs are 0 to MAX_SIGNALS - 1. */
@@ -27,5 +26,15 @@ void api_signal_register(int signal_id, signal_handler_t handler, void *opaque);
  * the level changed; setting the same level again does nothing.
  */
 void api_signal_set(int signal_id, bool level);
+
+/** Receives the logical level, inverted once for an active_low input. */
+typedef void (*vio_level_fn)(void *opaque, bool active);
+
+/** Drive a named physical output. Each connected input receives its initial
+ * state and changes. Returns 0 on success or -1 on error. */
+int api_signal_set_level(const char *device, const char *output, bool high);
+
+/** Subscribe to a declared level input during init. NULL unsubscribes. Returns 0 or -1. */
+int api_signal_register_input(const char *device, const char *input, vio_level_fn cb, void *opaque);
 
 #endif // VIO_SIGNALS_H

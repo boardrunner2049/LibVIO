@@ -1,7 +1,9 @@
 // This file is for registering and handling the various signals that peripherals
 // can raise to each other and to the CPU, such as external interrupts (EXTI).
 #include <vio/signals.h>
+#include "../internal.h"
 #include <stddef.h>
+#include <string.h>
 
 typedef struct {
     signal_handler_t cb;
@@ -11,6 +13,11 @@ typedef struct {
 } SignalListener;
 
 static SignalListener signal_registry[MAX_SIGNALS];
+
+void vio_signals_clear(void)
+{
+    memset(signal_registry, 0, sizeof(signal_registry));
+}
 
 static bool signal_id_is_valid(int signal_id)
 {

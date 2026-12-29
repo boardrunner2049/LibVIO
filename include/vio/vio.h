@@ -7,6 +7,10 @@
 #include <vio/log.h>
 #include <vio/pty.h>
 #include <vio/uart.h>
+#include <vio/clock.h>
+#include <vio/reset.h>
+#include <vio/power.h>
+#include <vio/event.h>
 #include <vio/spi.h>
 #include <vio/dma.h>
 #include <vio/adc.h>

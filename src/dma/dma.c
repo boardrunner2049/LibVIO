@@ -1,98 +1,94 @@
 #include <vio/dma.h>
 #include "../internal.h"
-#include <string.h>
+
 #include <stdio.h>
+#include <stdlib.h>
 
-#define MAX_DMA_CONTROLLERS     4
-#define MAX_DMA_STREAMS         16
-#define MAX_PAYLOAD_BYTES       8
-
-/* No-payload stream registry */
-typedef struct {
-    dma_request_handler_t handle_request_cb;
-    void* opaque;
-} RegisteredStream;
-
-static RegisteredStream registered_streams[MAX_DMA_CONTROLLERS][MAX_DMA_STREAMS];
-
-/* Payload-carrying stream registry */
-typedef struct {
-    dma_request_data_handler_t handler;
+/* The direct-stream API predates named DMA lines. A controller/stream pair
+ * can have a different listener for each kind of request. */
+typedef struct Stream {
+    int controller, id;
+    dma_request_handler_t request;
     void *opaque;
-} PayloadStream;
+    dma_request_data_handler_t payload;
+    void *payload_opaque;
+    struct Stream *next;
+} Stream;
 
-static PayloadStream payload_streams[MAX_DMA_CONTROLLERS][MAX_DMA_STREAMS];
+static Stream *streams;
+static bool memory_log_initialized;
+
+static Stream **find_stream(int controller, int id, bool create) {
+    if (controller < 0 || id < 0) return NULL;
+    Stream **slot = &streams;
+    while (*slot) {
+        if ((*slot)->controller == controller && (*slot)->id == id) return slot;
+        slot = &(*slot)->next;
+    }
+    if (!create) return NULL;
+    *slot = calloc(1, sizeof(**slot));
+    if (!*slot) {
+        VIO_ERROR("dma", "Cannot allocate DMA%d stream %d", controller, id);
+        return NULL;
+    }
+    (*slot)->controller = controller;
+    (*slot)->id = id;
+    return slot;
+}
+
+static void remove_stream(Stream **slot) {
+    Stream *s = *slot;
+    *slot = s->next;
+    free(s);
+}
+
+void vio_dma_clear(void) {
+    while (streams) remove_stream(&streams);
+    memory_log_initialized = false;
+}
 
 void api_dma_register_stream(int controller_id, int stream_id,
-                             dma_request_handler_t handler,
-                             void *opaque) {
-    if (controller_id < 0 || controller_id >= MAX_DMA_CONTROLLERS) return;
-    if (stream_id < 0 || stream_id >= MAX_DMA_STREAMS) {
-        return;
-    }
-    registered_streams[controller_id][stream_id].handle_request_cb = handler;
-    registered_streams[controller_id][stream_id].opaque = opaque;
+                             dma_request_handler_t handler, void *opaque) {
+    Stream **slot = find_stream(controller_id, stream_id, handler != NULL);
+    if (!slot) return;
+    (*slot)->request = handler;
+    (*slot)->opaque = opaque;
+    if (!handler && !(*slot)->payload) remove_stream(slot);
 }
 
 void api_dma_request(int controller_id, int stream_id) {
-    if (controller_id < 0 || controller_id >= MAX_DMA_CONTROLLERS) return;
-    if (stream_id < 0 || stream_id >= MAX_DMA_STREAMS) {
-        return;
-    }
-    if (registered_streams[controller_id][stream_id].handle_request_cb) {
-        registered_streams[controller_id][stream_id].handle_request_cb(
-            registered_streams[controller_id][stream_id].opaque);
-    }
+    Stream **slot = find_stream(controller_id, stream_id, false);
+    if (slot && (*slot)->request) (*slot)->request((*slot)->opaque);
 }
 
 void api_dma_register_stream_data(int controller_id, int stream_id,
-                                  dma_request_data_handler_t handler,
-                                  void *opaque) {
-    if (controller_id < 0 || controller_id >= MAX_DMA_CONTROLLERS) return;
-    if (stream_id < 0 || stream_id >= MAX_DMA_STREAMS) {
-        return;
-    }
-    payload_streams[controller_id][stream_id].handler = handler;
-    payload_streams[controller_id][stream_id].opaque  = opaque;
+                                  dma_request_data_handler_t handler, void *opaque) {
+    Stream **slot = find_stream(controller_id, stream_id, handler != NULL);
+    if (!slot) return;
+    (*slot)->payload = handler;
+    (*slot)->payload_opaque = opaque;
+    if (!handler && !(*slot)->request) remove_stream(slot);
 }
 
-int api_dma_request_data(int controller_id, int stream_id, uint32_t target_addr, const uint8_t *data, int len) {
-    if (controller_id < 0 || controller_id >= MAX_DMA_CONTROLLERS) return -1;
-    if (stream_id < 0 || stream_id >= MAX_DMA_STREAMS) {
-        return -1;
-    }
-    if (len < 0 || len > MAX_PAYLOAD_BYTES) {
-        return -1;
-    }
-    if (!payload_streams[controller_id][stream_id].handler) {
-        return -1;
-    }
+int api_dma_request_data(int controller_id, int stream_id, uint32_t target_addr,
+                         const uint8_t *data, int len) {
+    if (len < 0 || len > VIO_DMA_DIRECT_MAX_BYTES || (len && !data)) return -1;
+    Stream **slot = find_stream(controller_id, stream_id, false);
+    if (!slot || !(*slot)->payload) return -1;
 
-    char dump_buf[128];
-    int pos = snprintf(dump_buf, sizeof(dump_buf),
-                       "DMA%d Stream%d (Periph: 0x%08X) Transferred %d bytes. First %d bytes:",
-                       controller_id, stream_id, target_addr, len, len);
-    for (int i = 0; i < len && i < 8; i++) {
-        pos += snprintf(dump_buf + pos, sizeof(dump_buf) - pos, " %02X", data[i]);
-    }
-    VIO_DEBUG("dma", "%s", dump_buf);
-    snprintf(dump_buf + pos, sizeof(dump_buf) - pos, "\n");
-
-    static int memory_log_initialized = 0;
-    FILE *f;
-    if (!memory_log_initialized) {
-        f = fopen("memory.log", "w");
-        memory_log_initialized = 1;
-    } else {
-        f = fopen("memory.log", "a");
-    }
-
+    char bytes[VIO_DMA_DIRECT_MAX_BYTES * 3 + 1] = "";
+    for (int i = 0; i < len; i++) snprintf(bytes + i * 3, 4, " %02X", data[i]);
+    char message[128 + sizeof(bytes)];
+    snprintf(message, sizeof(message),
+             "DMA%d Stream%d (Periph: 0x%08X) Transferred %d bytes. First %d bytes:%s",
+             controller_id, stream_id, target_addr, len, len, bytes);
+    FILE *f = fopen("memory.log", memory_log_initialized ? "a" : "w");
     if (f) {
-        fprintf(f, "%s", dump_buf);
+        memory_log_initialized = true;
+        fprintf(f, "%s\n", message);
         fclose(f);
     }
-
-    payload_streams[controller_id][stream_id].handler(payload_streams[controller_id][stream_id].opaque,
-                                       data, len);
+    (*slot)->payload((*slot)->payload_opaque, data, len);
+    VIO_DEBUG("dma", "%s", message);
     return 0;
 }

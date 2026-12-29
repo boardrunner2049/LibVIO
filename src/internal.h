@@ -3,6 +3,8 @@
 
 #include <vio/log.h>
 
+__attribute__((visibility("hidden"))) void vio_signals_clear(void);
+__attribute__((visibility("hidden"))) void vio_dma_clear(void);
 __attribute__((visibility("hidden"))) void vio_uart_clear(void);
 
 void vio_log(int level, const char *subsystem, const char *format, ...)

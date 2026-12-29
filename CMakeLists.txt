@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(LibVIO VERSION 1.0.1 LANGUAGES C)
+project(LibVIO VERSION 1.1.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -24,6 +24,8 @@ add_library(vio SHARED
   src/config/bus_config.c
   src/slave/slave_loader.c
   src/adc/adc.c
+  src/adc/config.c
+  src/bus/lines.c
   src/bus/signals.c
   src/dma/dma.c
   src/fifo/fifo.c

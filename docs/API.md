@@ -47,6 +47,124 @@ Handlers are called immediately, in the caller's context, with the `opaque`
 pointer given at registration. Their signatures must match exactly; never
 cast a function pointer to make it fit.
 
+### Named inputs and outputs
+
+For connections declared by the platform, pass the device instance name
+(`dev->name` in FastDyn) and a local name. A model never has to look up a
+peer or parse a dependency table. The loader binds the names, and the
+corresponding API gives the connection its hardware meaning. Keep numeric
+signal and direct-stream calls for models that already use them.
+
+| Domain | Publish | Receive |
+| --- | --- | --- |
+| Clock | `api_clock_set_frequency`, `api_clock_enable`, `api_clock_disable` | `api_clock_register` |
+| Reset | `api_reset_assert`, `api_reset_release` | `api_reset_register` |
+| Power | `api_power_set_state` | `api_power_register` |
+| Pin | `api_signal_set_level` | `api_signal_register_input` |
+| Event | `api_event_register_output`, `api_event_trigger` | `api_event_register` |
+| DMA | `api_dma_register_source`, `api_dma_register_write`, `api_dma_request_source`, `api_dma_pending` | `api_dma_register_request`, `api_dma_ack`, `api_dma_ack_data` |
+
+Each receiving model registers one callback per named input in init.
+Check the return value. A nonzero registration result means the name or
+type does not match the declared input. Multiple devices may subscribe to
+the same output. The initial clock, reset, power and level callbacks run
+after all models initialize, in provider-first order. A provider sets its
+initial state in init or derives it from these callbacks. Repeated states
+are suppressed. Register event and DMA outputs in init. Startup checks the
+publisher name and type without emitting a pulse. Events have no initial
+callback and fire on every trigger.
+Dispatch is synchronous on the model thread. A callback can drive another
+output. A recursive write to the output currently being delivered fails.
+
+For example, an enabled UART can recompute its baud rate in a clock
+callback. This example assumes a plain integer divisor that the UART model
+updates when firmware changes its settings.
+
+```c
+typedef struct {
+    const char *name;
+    uint64_t input_hz;
+    uint32_t divisor;
+} Uart;
+
+static void update_rate(Uart *u) {
+    uint32_t rate = u->divisor ? u->input_hz / u->divisor : 0;
+    api_uart_set_baudrate(u->name, rate);
+}
+
+static void clock_changed(void *opaque, uint64_t hz, bool enabled) {
+    Uart *u = opaque;
+    u->input_hz = enabled ? hz : 0;
+    update_rate(u);
+}
+
+/* In the model's init, after allocating u and storing dev->name */
+/* if (api_clock_register(u->name, "kernel", clock_changed, u)) return NULL; */
+```
+
+`api_clock_get_frequency` returns nominal Hz even with the gate closed.
+`api_clock_is_enabled` reports the gate. `api_uart_get_baudrate` reports
+the last rate for that UART, with zero for a stopped or unknown port.
+The baud setting neither changes PTY termios nor schedules byte delivery.
+Set LIBVIO_PTY_DIR to an existing absolute directory before launching the
+host to isolate serial endpoints per run. The default directory is /tmp.
+Pass the device name to api_pty_fd_gen. For older models that omit it,
+LIBVIO_PTY_DEFAULT selects a name and defaults to usart1.
+
+A level publisher uses the physical pin value. With `active_low=true`, the
+receiver gets true when the pin is low. A receiver controlling an active-low
+SPI chip select can call `api_spi_set_cs(bus, index, active ? 0 : 1)`.
+The controller chooses the index.
+
+### ADC samples and DMA request lines
+
+`api_adc_sample(dev->name, unit, channel, bits)` advances the configured
+device input once. Assign the result to the data register on conversion and use
+the same result when requesting DMA. A register read should return the
+latched result. In addition to the existing callback, each unit/channel
+can select a fixed value, a ramp, a sine, a seeded pseudorandom input or a
+repeating sequence. The generator advances by conversion count. Input
+values are right-aligned counts, saturated at the chosen resolution.
+Named inputs are sparse, with unsigned 32-bit unit and channel identifiers
+local to the device. Missing inputs return zero, including internal channels.
+The numeric registry used by `api_adc_bind_input`, `api_adc_set_generator`
+and `api_adc_get_sample_bits` is separate. `api_adc_get_sample` also
+returns zero when unbound. `api_adc_default_sample` always returns zero.
+To reproduce an internal reference, configure a fixed generator with the
+appropriate count for the board's reference voltage and resolution.
+
+For a source-routed transfer the producer declares its queue depth with
+`api_dma_register_source(dev->name, output, depth)`. A depth of one models
+a single outstanding request. Each request supplies a 32-bit peripheral
+address and an optional payload in guest order. The receiver uses the configured
+request ID and the guest's programmed routing, performs any guest memory
+access through the host API, and acknowledges its own named input. LibVIO
+retains a copy until all receivers acknowledge it. Queued requests advance
+in order. Acknowledging the last pending input can synchronously deliver the
+next request. A full queue returns 1 without changing any stored data.
+Legacy direct-stream requests accept nonnegative controller and stream IDs.
+Registration is per pair. Passing NULL unregisters just that handler. Only
+these direct requests have an eight-byte limit (VIO_DMA_DIRECT_MAX_BYTES). Their
+`memory.log` records requests and cannot establish which bytes reached RAM.
+
+For peripheral-to-memory transfers, copy the provided payload into guest
+RAM and call `api_dma_ack`. For a memory-to-peripheral transfer back to the
+requesting register, register `api_dma_register_write(dev->name, output,
+callback, state)` after declaring the source in the peripheral's init
+function. The DMA model selects the direction from the guest's stream
+configuration. After reading guest RAM and preparing its stream state, it
+calls `api_dma_ack_data(dev->name, input, bytes, length)`. The registered
+callback receives the original peripheral register address and the data
+in guest byte order. It applies the write directly to the requesting
+instance. This avoids a nested MMIO access through the emulator.
+
+Return 0 to accept the write. A rejection leaves the request pending.
+Only one recipient may supply data for a request. Other recipients
+acknowledge normally. Avoid recursively raising or acknowledging a request
+on this same line from the write callback. Keep any streamed data required
+after the callback in the device instance. For a trigger that drives an
+unrelated destination, model the separate data path explicitly.
+
 ## SPI and I2C buses
 
 A bus controller model creates its bus from the JSON config of its device

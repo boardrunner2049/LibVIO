@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.0 (unreleased)
+
+* Added named clock, power, reset, level, event and DMA request APIs. A
+  connected loader sets up the graph before initial state delivery. Numeric
+  signals and stream-addressed DMA remain available. Direct DMA registrations
+  now support arbitrary nonnegative pairs of controller and stream IDs.
+  The eight-byte limit on direct requests is unchanged.
+* Host serial endpoints can use a private LIBVIO_PTY_DIR and a different
+  LIBVIO_PTY_DEFAULT device for older no-argument calls.
+* Added per-device UART baud settings and sparse per-device ADC inputs
+  with 1–16 bit readings. Unbound numeric channels 17 and 18
+  now read zero like all other channels. Set a fixed generator explicitly
+  for applications that used the old reference and temperature samples.
+* Added typed initialization checks for event and DMA sources. Named DMA
+  requests accept variable-size payloads and a provider-selected queue depth.
+  A requesting peripheral can also register a write callback for a
+  memory-to-peripheral transfer returned on the same request.
+* Updated the model contract to 2.1.0. The library soname is still libvio.so.1.
+
 ## 1.0.1 (2026-10-14)
 
 * Copyright holder in `NOTICE` and the README is PSecLab. No code changes.
